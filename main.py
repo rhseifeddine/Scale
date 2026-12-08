@@ -340,13 +340,13 @@ class ApiClient:
     def extract_http_error(resp) -> str:
         status_code = getattr(resp, 'status_code', 0)
         if status_code == 403:
-            return 'Accès refusé : Code PIN serveur incorrect.'
+            return 'Accès refusé : Code PIN serveur incorrect.\nVérifiez le code PIN dans les paramètres réseau.'
         if status_code == 401:
-            return 'Identifiants utilisateur incorrects.'
+            return "Identifiants utilisateur incorrects.\nVérifiez votre nom d'utilisateur et mot de passe."
         if status_code == 404:
             return 'Service ou produit introuvable sur le serveur.'
-        if status_code in (502, 503, 504):
-            return 'Le serveur distant est temporairement indisponible.'
+        if status_code in (502, 503, 504) or (520 <= status_code <= 530):
+            return 'Serveur inaccessible.\nVérifiez que le logiciel PC est démarré et connecté au réseau.'
         try:
             err_json = resp.json()
             srv_msg = err_json.get('message') or err_json.get('error')
@@ -355,8 +355,8 @@ class ApiClient:
         except Exception:
             pass
         if status_code >= 500:
-            return 'Erreur interne du serveur.'
-        return 'Échec de la communication avec le serveur.'
+            return 'Le serveur ne répond pas correctement.\nVérifiez que le serveur MagPro sur PC est bien démarré.'
+        return "Serveur inaccessible.\nVérifiez votre connexion réseau et l'adresse IP dans les paramètres."
 
 # ====================== 4. LANGAGE KV & WIDGETS PERSONNALISÉS ===============================
 
@@ -3330,11 +3330,11 @@ class ScaleApp(MDApp):
             if cand not in urls:
                 urls.append(cand)
         if not urls:
-            return False, None, 'Aucune adresse serveur configurée.', 0
+            return False, None, "Aucune adresse serveur configurée.\nVeuillez configurer l'adresse IP dans les paramètres.", 0
 
         headers = ApiClient.build_headers(pin=pin_override)
         sess = self._get_session()
-        last_error = 'Serveur inaccessible'
+        last_error = "Impossible de joindre le serveur.\nVérifiez votre connexion réseau et l'adresse IP."
         last_status = 0
 
         for url in urls:
@@ -3348,14 +3348,19 @@ class ScaleApp(MDApp):
 
                 last_status = resp.status_code
 
-                if resp.status_code in (401, 403, 404, 502, 503, 504) or resp.status_code >= 500:
+                if resp.status_code in (401, 403, 404):
                     return False, None, ApiClient.extract_http_error(resp), resp.status_code
+
+                if resp.status_code in (502, 503, 504) or resp.status_code >= 500:
+                    last_error = ApiClient.extract_http_error(resp)
+                    continue
 
                 if 200 <= resp.status_code < 300:
                     try:
                         parsed = resp.json()
                     except Exception:
-                        return False, None, 'Réponse du serveur non valide.', resp.status_code
+                        last_error = 'Réponse du serveur non valide.\nVérifiez que le serveur MagPro est bien démarré.'
+                        continue
                     final_u = str(getattr(resp, 'url', '') or url)
                     base_hit = final_u.split('/api/')[0].rstrip('/')
                     if base_hit:
@@ -3365,14 +3370,14 @@ class ScaleApp(MDApp):
 
                 return False, None, ApiClient.extract_http_error(resp), resp.status_code
             except requests.exceptions.SSLError:
-                last_error = 'Erreur de sécurité SSL. Vérifiez le lien.'
+                last_error = 'Erreur de sécurité SSL.\nVérifiez le lien externe dans les paramètres réseau.'
                 log_crash(f'SSL Error on {url}', 'WARNING')
             except requests.exceptions.Timeout:
-                last_error = "Délai d'attente dépassé. Serveur trop lent à répondre."
+                last_error = "Délai d'attente dépassé.\nLe serveur ne répond pas. Vérifiez la connexion réseau et le pare-feu du PC."
             except requests.exceptions.ConnectionError:
-                last_error = 'Impossible de joindre le serveur. Vérifiez votre réseau.'
+                last_error = "Impossible de joindre le serveur.\nVérifiez que le serveur PC est démarré, le Wi-Fi activé et l'IP correcte."
             except requests.exceptions.RequestException:
-                last_error = 'Erreur réseau inattendue.'
+                last_error = 'Connexion au serveur impossible.\nVérifiez votre réseau et les paramètres IP.'
 
         return False, None, last_error, last_status
 
@@ -3918,28 +3923,53 @@ class ScaleApp(MDApp):
 
         content.add_widget(self._build_sticker_size_card())
 
-        update_card = MDCard(
-            orientation='horizontal',
-            padding=[dp(12), dp(10)],
-            spacing=dp(12),
+        about_card = MDCard(
+            orientation='vertical',
+            padding=dp(12),
+            spacing=dp(8),
             size_hint_y=None,
-            height=dp(60),
+            adaptive_height=True,
             radius=[14],
             elevation=0,
-            md_bg_color=(0.92, 0.97, 0.97, 1),
-            line_color=(0.76, 0.89, 0.89, 1),
+            md_bg_color=(0.97, 0.98, 0.99, 1),
+            line_color=(0.88, 0.90, 0.94, 1),
             line_width=1,
+        )
+        about_hdr = MDBoxLayout(orientation='horizontal', spacing=dp(8), size_hint_y=None, height=dp(24))
+        about_hdr.add_widget(MDIcon(icon='information-outline', theme_text_color='Custom', text_color=(0.09, 0.44, 0.84, 1), font_size='19sp', size_hint=(None, None), size=(dp(20), dp(20)), pos_hint={'center_y': 0.5}))
+        about_hdr.add_widget(MDLabel(text='À PROPOS', font_style='Caption', bold=True, theme_text_color='Custom', text_color=(0.09, 0.44, 0.84, 1), size_hint_x=1, pos_hint={'center_y': 0.5}))
+        about_card.add_widget(about_hdr)
+
+        about_row = MDBoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, adaptive_height=True, padding=[dp(4), dp(2), dp(4), dp(2)])
+        about_row.add_widget(self._ui_icon_pill('scale-balance', (0.09, 0.44, 0.84, 0.12), (0.09, 0.44, 0.84, 1), size_dp=40, icon_size='21sp'))
+        about_txt = MDBoxLayout(orientation='vertical', size_hint_x=1, size_hint_y=None, adaptive_height=True, spacing=dp(2), pos_hint={'center_y': 0.5})
+        about_txt.add_widget(self._ui_wrap_label(f'{APP_NAME} • v{APP_VERSION}', font_style='Subtitle2', bold=True, theme_color='Primary', min_h=20))
+        about_txt.add_widget(self._ui_wrap_label(f'© {APP_YEAR} • Tous droits réservés', font_style='Caption', theme_color='Secondary', min_h=16))
+        about_row.add_widget(about_txt)
+        about_card.add_widget(about_row)
+        about_card.add_widget(MDSeparator(height=dp(1), color=(0.9, 0.91, 0.94, 1)))
+        dev_row = MDBoxLayout(orientation='horizontal', spacing=dp(8), size_hint_y=None, adaptive_height=True, padding=[dp(6), dp(2), dp(4), dp(2)])
+        dev_row.add_widget(MDIcon(icon='code-tags', theme_text_color='Custom', text_color=(0.09, 0.44, 0.84, 1), font_size='18sp', size_hint=(None, None), size=(dp(20), dp(20)), pos_hint={'center_y': 0.5}))
+        dev_row.add_widget(self._ui_wrap_label('Développeur : R.SEIFEDDINE', font_style='Caption', bold=True, theme_color='Custom', text_color=(0.14, 0.22, 0.36, 1), min_h=18))
+        about_card.add_widget(dev_row)
+        about_card.add_widget(MDSeparator(height=dp(1), color=(0.9, 0.91, 0.94, 1)))
+        btn_update = MDCard(
+            orientation='horizontal',
+            size_hint=(1, None),
+            height=dp(44),
+            radius=[11],
+            elevation=1,
+            md_bg_color=(0.06, 0.50, 0.56, 1),
             ripple_behavior=True,
+            padding=[dp(12), 0, dp(12), 0],
+            spacing=dp(8),
             on_release=lambda *_: [self._close_settings_dialog(), webbrowser.open('https://scale.magpro-soft.com/')],
         )
-        update_card.add_widget(self._ui_icon_pill('cloud-download', (0.08, 0.55, 0.55, 0.14), (0.08, 0.55, 0.55, 1), size_dp=38, icon_size='22sp'))
-        upd_txt = MDBoxLayout(orientation='vertical', size_hint_x=1, size_hint_y=None, adaptive_height=True, pos_hint={'center_y': 0.5}, spacing=dp(2))
-        upd_txt.add_widget(self._ui_wrap_label("Mise à jour de l'application", font_style='Subtitle2', bold=True, theme_color='Primary', min_h=20))
-        upd_txt.add_widget(self._ui_wrap_label(f'Version actuelle : {APP_VERSION} • © {APP_YEAR}', font_style='Caption', theme_color='Secondary', min_h=16))
-        upd_txt.bind(height=lambda _, val: setattr(update_card, 'height', max(dp(60), val + dp(20))))
-        update_card.add_widget(upd_txt)
-        update_card.add_widget(MDIcon(icon='open-in-new', theme_text_color='Hint', font_size='20sp', size_hint=(None, None), size=(dp(22), dp(22)), pos_hint={'center_y': 0.5}))
-        content.add_widget(update_card)
+        btn_update.add_widget(MDIcon(icon='cloud-download', theme_text_color='Custom', text_color=(1, 1, 1, 1), font_size='19sp', size_hint=(None, None), size=(dp(20), dp(20)), pos_hint={'center_y': 0.5}))
+        btn_update.add_widget(MDLabel(text="Mise à jour de l'application", bold=True, font_size='13.5sp', theme_text_color='Custom', text_color=(1, 1, 1, 1), halign='center', valign='middle', max_lines=1, shorten=True, shorten_from='right', pos_hint={'center_y': 0.5}))
+        btn_update.add_widget(MDIcon(icon='open-in-new', theme_text_color='Custom', text_color=(1, 1, 1, 0.92), font_size='18sp', size_hint=(None, None), size=(dp(19), dp(19)), pos_hint={'center_y': 0.5}))
+        about_card.add_widget(btn_update)
+        content.add_widget(about_card)
 
         scroll.add_widget(content)
         wrapper.add_widget(scroll)
@@ -4218,7 +4248,7 @@ class ScaleApp(MDApp):
         self.notify('Connexion en cours...', 'info')
 
         def _worker():
-            ok, data, err_msg, status_code = False, None, 'Erreur interne.', 0
+            ok, data, err_msg, status_code = False, None, "Impossible de joindre le serveur.\nVérifiez votre connexion réseau et l'adresse IP.", 0
             try:
                 ok, data, err_msg, status_code = self._api_request_sync(
                     '/api/login',
@@ -4227,7 +4257,7 @@ class ScaleApp(MDApp):
                 )
             except Exception as exc:
                 log_crash(f'Login worker error: {exc}', 'ERROR')
-                err_msg = 'Erreur réseau inattendue.'
+                err_msg = "Impossible de joindre le serveur.\nVérifiez votre connexion réseau et les paramètres IP."
 
             def _on_done(_dt):
                 self._is_logging_in = False
@@ -4239,12 +4269,15 @@ class ScaleApp(MDApp):
                     self.sm.current = 'scale'
                     Clock.schedule_once(lambda _d: self.fetch_products(force_refresh=False), 0)
                 elif status_code == 401 or (isinstance(data, dict) and data.get('status') == 'error'):
-                    self.show_alert('Échec', 'Identifiants utilisateur incorrects.')
+                    self.show_alert('Identifiants incorrects', "Nom d'utilisateur ou mot de passe incorrect.\nVeuillez vérifier vos informations.")
                 elif status_code == 403:
-                    self.show_alert('Sécurité', err_msg or 'Code PIN du Serveur incorrect.')
+                    self.show_alert('Accès refusé', err_msg or 'Code PIN du Serveur incorrect.\nVérifiez le code PIN dans les paramètres.')
                 else:
                     self.is_connected = False
-                    self.show_alert('Erreur', err_msg or 'Serveur inaccessible.')
+                    self.show_alert(
+                        'Serveur inaccessible',
+                        err_msg or "Impossible de se connecter au serveur.\nVérifiez que le serveur PC est démarré et que l'adresse IP est correcte.",
+                    )
 
             Clock.schedule_once(_on_done, 0)
 
@@ -4931,8 +4964,11 @@ class ScaleApp(MDApp):
         threading.Thread(target=_worker, daemon=True).start()
 
     def show_alert(self, title: str, text: str, auto_close_sec: float = 0):
-        is_ok = 'succès' in str(title).lower()
-        is_info = 'information' in str(title).lower() or 'attention' in str(title).lower()
+        t_low = str(title).lower()
+        msg_low = str(text).lower()
+        is_ok = 'succès' in t_low
+        is_info = 'information' in t_low or 'attention' in t_low
+        is_net = any(k in t_low or k in msg_low for k in ('inaccessible', 'joindre', 'hors ligne', 'délai', 'réseau', 'ssl'))
         if is_ok:
             icon, accent, bg, border = (
                 'check-circle-outline',
@@ -4949,7 +4985,7 @@ class ScaleApp(MDApp):
             )
         else:
             icon, accent, bg, border = (
-                'alert-circle-outline',
+                'wifi-off' if is_net else 'alert-circle-outline',
                 (0.82, 0.12, 0.12, 1),
                 (1, 0.94, 0.94, 1),
                 (0.94, 0.78, 0.78, 1),
@@ -4957,7 +4993,7 @@ class ScaleApp(MDApp):
         self._ui_info_dialog(
             title=title,
             message=text,
-            button_text='OK',
+            button_text='COMPRIS' if is_net else 'OK',
             icon=icon,
             accent_color=accent,
             soft_bg=bg,
